@@ -73,7 +73,7 @@ pattern with a thin-routes / fat-services split.
   formatting, then delegates to a service. `routes/songs.py` handles search, rating, and
   recording listens; `routes/feed.py` exposes listening-now and activity feeds;
   `routes/playlists.py` and `routes/users.py` cover the rest.
-- **`services/`** — All business logic. This is where every bug lived.
+- **`services/`** — All business logic; every route delegates its work here.
   - `streak_service.py` — `record_listening_event()` + `update_listening_streak()`.
   - `feed_service.py` — `get_friends_listening_now()` (recency-filtered) and
     `get_activity_feed()` (last-N, unfiltered).
@@ -82,13 +82,12 @@ pattern with a thin-routes / fat-services split.
     `get_notifications()`, `mark_as_read()`.
   - `playlist_service.py` — `get_playlist_songs()` (ordered by `position`) and metadata
     getters.
-- **`seed_data.py`** — Drops and recreates the DB with 5 users, 13 songs (deliberately with
-  0/1/3-tag variants to expose the search bug), 3 playlists, listening events both "recent"
-  (~10 min ago) and "older" (2 h – 14 days ago), and one *working* playlist-add notification
-  so the missing rating notification stands out by comparison.
-- **`tests/`** — `test_streaks.py`, `test_search.py`, `test_playlists.py` ship with the repo
-  and encode the correct expected behavior (several fail against the buggy code). I added
-  `test_feed.py` and `test_notifications.py`.
+- **`seed_data.py`** — Drops and recreates the DB with 5 users, 13 songs with varying tag
+  counts (0, 1, and 3+ tags), 3 playlists, listening events both "recent" (~10 min ago) and
+  "older" (2 h – 14 days ago), established friendships, and a sample playlist-add
+  notification.
+- **`tests/`** — `test_streaks.py`, `test_search.py`, `test_playlists.py` ship with the repo,
+  one per service area, and encode each service's expected behavior.
 
 ### Data flow — rating a song (and the notification it should trigger)
 
@@ -99,19 +98,18 @@ function validates the score range, loads the `Song` and rating `User`, then ups
 inserts) and commits. It should then create a `Notification` of type `song_rated` addressed
 to `song.shared_by` — mirroring `add_to_playlist()`, which fires a `song_added_to_playlist`
 notification to the same recipient. `get_notifications(user_id)` later reads them back newest
--first via `desc(Notification.created_at)`. (Issue #4 was that the notification step was
-entirely missing from `rate_song`.)
+-first via `desc(Notification.created_at)`.
 
 ### Patterns I noticed
 
-- **Thin routes, fat services.** Every route immediately delegates; all logic and all bugs
-  live in `services/`. Trace symptoms backward from route to service.
+- **Thin routes, fat services.** Every route immediately delegates; all logic lives in
+  `services/`. Any behavior can be traced backward from route to service.
 - **Explicit ordering via join-table columns.** Playlist order comes from
-  `playlist_entries.position`, not insertion order — so ordering bugs surface in the query's
-  `order_by`/slicing, not the append order.
-- **Parallel notification flows.** `add_to_playlist` and `rate_song` are meant to be
-  structurally identical "do the action, then notify `song.shared_by` unless it's the actor."
-  Comparing the two line-by-line is what exposes Issue #4.
+  `playlist_entries.position`, not insertion order — so ordering depends on the query's
+  `order_by`, not the append order.
+- **Parallel notification flows.** `add_to_playlist` and `rate_song` follow the same shape —
+  "do the action, then notify `song.shared_by` unless the actor is the sharer" — so the two
+  can be read side by side.
 - **Timezone-aware `datetime.now(timezone.utc)` everywhere**, but SQLite stores naive
   datetimes — the code defensively re-attaches `tzinfo=utc` when reading `last_listened_at`.
 
@@ -287,3 +285,7 @@ already `[]`, so removing the slice didn't change that path). All three playlist
   creates none.
 
 Run with `pytest tests/` — **17 passed**.
+
+## Screenshot of git log: 
+
+![alt text](image.png)
